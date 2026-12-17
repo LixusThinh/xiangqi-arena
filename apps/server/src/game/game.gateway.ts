@@ -142,7 +142,7 @@ export class GameGateway implements OnGatewayInit, OnGatewayDisconnect {
       }
       if (state.status === 'ADJOURNED') {
         if (this.presence.hasBothPlayersConnected(matchId, state.red.id, state.black.id)) {
-          state = await this.gameService.resumeAdjourned(matchId, userId);
+          state = await this.gameService.resumeAdjourned(state, userId);
           await this.broadcast(state);
         }
       }
@@ -311,12 +311,10 @@ export class GameGateway implements OnGatewayInit, OnGatewayDisconnect {
     const userId = socket.data.userId;
     for (const matchId of socket.data.matches ?? []) {
       try {
+        if (!this.presence.removeSocket(matchId, userId)) continue;
         const target = await this.gameService.presenceTarget(matchId, userId);
-        if (!target.active || !target.color) {
-          this.presence.clear(matchId);
-          continue;
-        }
-        const info = this.presence.disconnect(matchId, userId, target.graceMs, () => {
+        if (!target.active || !target.color) continue;
+        const info = this.presence.startGrace(matchId, userId, target.graceMs, () => {
           void this.expire(matchId, userId);
         });
         if (info) {
@@ -337,7 +335,7 @@ export class GameGateway implements OnGatewayInit, OnGatewayDisconnect {
     }
   }
 
-  /** Hết thời gian chờ mà chưa vào lại → xử thua (hoặc ABORTED nếu cả hai cùng vắng – BR-RECON-01). */
+  /** Hết thời gian chờ mà chưa vào lại → xử thua (hoặc hoãn nếu cả hai cùng vắng – BR-RECON-01). */
   private async expire(matchId: string, userId: string): Promise<void> {
     try {
       const state = await this.gameService.forfeitByDisconnect(matchId, userId);

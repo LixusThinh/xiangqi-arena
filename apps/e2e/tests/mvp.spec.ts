@@ -93,6 +93,35 @@ test.describe('MVP: đăng ký → phòng → chơi online', () => {
     await expect(black.page.getByTestId(`piece-${sq('e7')}`)).toBeVisible();
   });
 
+  test('hoãn nhiều tab, giữ ván khi bận phòng khác rồi chơi tiếp đúng lượt', async () => {
+    const playUrl = red.page.url();
+    await black.page.goto('about:blank');
+    const adjourn = { name: 'Lưu ván & hoãn' };
+    await red.page.getByRole('button', adjourn).click();
+    await red.page.getByRole('dialog').getByRole('button', adjourn).click();
+    const banner = red.page.getByTestId('adjourned-banner');
+    await expect(banner).toBeVisible();
+
+    const tab = await red.page.context().newPage();
+    await tab.goto(playUrl);
+    await expect(tab.getByTestId('adjourned-banner')).toBeVisible();
+    await tab.close();
+
+    const waiting = await red.page.context().newPage();
+    await createRoomInLobby({ ...red, page: waiting }, 'Phòng chờ khác');
+    await black.page.goto(playUrl);
+    await expect(banner).toContainText('đang ở phòng khác');
+    await expect(black.page.getByTestId('adjourned-banner')).toContainText('đang ở phòng khác');
+
+    await waiting.getByRole('button', { name: 'Rời phòng' }).click();
+    await expect(waiting).toHaveURL(/\/lobby/);
+    await black.page.reload();
+    await expect(red.page.getByRole('status')).toContainText('Đến lượt bạn (Đỏ)');
+    await expect(black.page.getByRole('status')).toContainText('Đến lượt đối thủ (Đỏ)');
+    await move(red.page, 'h7', 'e7');
+    await expect(black.page.getByTestId(`piece-${sq('e7')}`)).toBeVisible();
+  });
+
   // XQA-92 (nút Xin thua) + XQA-98 (trang Lịch sử) đã có trong develop.
   test('xin thua → hộp kết thúc ở cả hai bên → ván xuất hiện trong Lịch sử', async () => {
     await move(red.page, 'h7', 'e7');

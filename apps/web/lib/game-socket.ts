@@ -63,6 +63,7 @@ export interface GameState {
   ratings?: MatchRatings | null;
   startedAt: string | null;
   endedAt: string | null;
+  resumeBlocked?: boolean;
   adjournedAt?: string | null;
 }
 

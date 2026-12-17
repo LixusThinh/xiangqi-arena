@@ -73,7 +73,8 @@ Sau nước đi: hết nước hợp lệ cho bên kia → kết thúc (`CHECKMA
 - Khi đối thủ đang mất kết nối, người chơi có thể gửi socket `game:adjourn` để hoãn ván. Nếu cả hai cùng mất kết nối trong hạn, server tự hoãn ván.
 - Trừ thời gian đã dùng của bên tới lượt vào `*TimeLeftMs`, đặt `turnStartedAt = null`, `status = ADJOURNED`, `adjournedAt = now`. Huỷ hẹn giờ đồng hồ và mất kết nối. Đề nghị hòa đang chờ → `EXPIRED`. Không đổi Elo.
 - `GET /me/adjourned-matches`: trả về danh sách các ván hoãn của người chơi (matchId, roomCode, đối thủ, màu của mình, plyCount, adjournedAt).
-- Chơi tiếp: khi cả 2 người cùng vào phòng ván đấu, ván chuyển sang `ACTIVE`, `turnStartedAt = now`, đồng hồ tiếp tục chạy.
+- Chơi tiếp khi cả hai người còn kết nối và không ai bận ở phòng khác (R-06). Nếu một người có phòng `WAITING` hoặc `PLAYING` khác chưa hoãn, ván vẫn `ADJOURNED`. Ack `game:join` và sự kiện `game:update` báo `resumeBlocked: true`. Khi cả hai rảnh, gửi lại `game:join` để tiếp tục.
+- Khi hoãn thủ công hoặc tự hoãn, nếu bên tới lượt đã hết giờ thì server chốt `TIMEOUT` và phát kết quả ngay.
 - Ván `ADJOURNED` vẫn có thể xin thua (`game:resign` hoặc `POST /matches/:id/resign`).
 
 ## Đồng hồ (XQA-141) – chỉ server tính giờ

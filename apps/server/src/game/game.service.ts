@@ -28,6 +28,7 @@ import {
   STARTING_FEN,
 } from '@xiangqi-arena/xiangqi-core';
 import { PrismaService } from '../prisma/prisma.service';
+import { findActiveMembership, roomTransaction } from '../room/room-occupancy';
 import { calculateElo } from './elo';
 import { ChatRateLimiter } from './chat-rate-limiter';
 import { CreateReportDto } from './game.dto';
@@ -141,14 +142,13 @@ interface Replay {
  * - Ghi nước + cập nhật ván trong 1 transaction có điều kiện currentPly → 2 request cùng lúc chỉ 1 thành công.
  * - Tự kết thúc ván: chiếu bí, hết nước (Điều 7.1), lặp nước theo RepetitionJudge (Điều 23).
  * - Kết thúc theo yêu cầu người chơi (XQA-90, XQA-91): xin thua, xin hòa → đối thủ đồng ý.
- *   Mọi đường kết thúc đi qua `finishInTx`: chỉ ván ACTIVE mới được chốt, kết quả do server tính,
+ *   Hàm `finishInTx` cho phép xin thua cả khi ván đang hoãn, kết quả do server tính,
  *   client không gửi result/endReason được (FR-13, BR-05).
  * - Mất kết nối (XQA-93): gateway theo dõi qua PresenceService; hết thời gian chờ → forfeitByDisconnect.
  * - Đồng hồ (XQA-141): chỉ server tính giờ. DB lưu thời gian còn lại của mỗi bên tại mốc turnStartedAt;
  *   đi quân → trừ thời gian suy nghĩ của người đi + cộng increment; hết giờ → bên tới lượt thua (TIMEOUT).
  *   Hết giờ được phát hiện ở: hẹn giờ của gateway (checkTimeout), mỗi lần đi quân / tải ván / thao tác.
  *   Client chỉ nhận số mili giây còn lại để hiển thị, không gửi được thời gian và không tự kết thúc ván.
- * - Chưa có: Elo.
  * Transport (REST ở GameController, Socket.IO ở gateway XQA-75) chỉ gọi vào đây.
  */
 @Injectable()
@@ -521,6 +521,9 @@ export class GameService {
     }
 
     const now = new Date();
+    // Dùng cùng một mốc cho cả kiểm tra hết giờ và đóng băng đồng hồ.
+    const viewer = userId ?? match.redPlayerId.toString();
+    if (await this.finishIfFlagged(match, now)) return this.getState(matchId, viewer);
     const running = this.runningClock(match, now);
     const frozen = running
       ? running.color === 'RED'
@@ -530,7 +533,12 @@ export class GameService {
 
     await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.match.updateMany({
-        where: { id: match.id, status: MatchStatus.ACTIVE },
+        where: {
+          id: match.id,
+          status: MatchStatus.ACTIVE,
+          currentPly: match.currentPly,
+          turnStartedAt: match.turnStartedAt,
+        },
         data: {
           status: MatchStatus.ADJOURNED,
           turnStartedAt: null,
@@ -548,23 +556,24 @@ export class GameService {
     });
 
     this.presence.clearTimers(match.id.toString());
-    return this.getState(matchId, userId ?? match.redPlayerId.toString());
+    return this.getState(matchId, viewer);
   }
 
-  /**
-   * Chơi tiếp ván hoãn khi cả 2 người đã có socket trong ván:
-   * status = ACTIVE, turnStartedAt = now.
-   */
-  async resumeAdjourned(matchId: string, userId: string): Promise<GameStateView> {
-    const now = new Date();
-    await this.prisma.match.updateMany({
-      where: { id: BigInt(matchId), status: MatchStatus.ADJOURNED },
-      data: {
-        status: MatchStatus.ACTIVE,
-        turnStartedAt: now,
-      },
+  /** Đủ hai người trong ván hoãn vẫn phải kiểm tra phòng khác của cả hai (R-06). */
+  async resumeAdjourned(state: GameStateView, userId: string): Promise<GameStateView> {
+    const { matchId, red, black } = state;
+    const blocked = await roomTransaction(this.prisma, async (tx) => {
+      const busy = await findActiveMembership(tx, [BigInt(red.id), BigInt(black.id)]);
+      if (busy) return true;
+      if (!this.presence.hasBothPlayersConnected(matchId, red.id, black.id)) return false;
+      await tx.match.updateMany({
+        where: { id: BigInt(matchId), status: MatchStatus.ADJOURNED },
+        data: { status: MatchStatus.ACTIVE, turnStartedAt: new Date() },
+      });
+      return false;
     });
-    return this.getState(matchId, userId);
+    const latest = await this.getState(matchId, userId);
+    return blocked && latest.status === MatchStatus.ADJOURNED ? { ...latest, resumeBlocked: true } : latest;
   }
 
   /**
@@ -689,7 +698,7 @@ export class GameService {
 
   /**
    * Chốt kết quả cho ván không do nước đi (xin thua, hòa, mất kết nối – XQA-93).
-   * Chỉ chạy khi ván còn ACTIVE; ván đã kết thúc → GAME_NOT_ACTIVE, kết quả cũ giữ nguyên.
+   * Chỉ chốt đúng trạng thái và lượt đã đọc (kể cả xin thua khi đang hoãn).
    */
   private async finishInTx(
     tx: Tx,
@@ -707,7 +716,12 @@ export class GameService {
         : { blackTimeLeftMs: BigInt(running.leftMs) }
       : {};
     const claimed = await tx.match.updateMany({
-      where: { id: match.id, status: { in: [MatchStatus.ACTIVE, MatchStatus.ADJOURNED] } },
+      where: {
+        id: match.id,
+        status: match.status,
+        currentPly: match.currentPly,
+        turnStartedAt: match.turnStartedAt,
+      },
       data: { status, result, endReason, endedAt: now, ...frozen },
     });
     if (claimed.count !== 1) {
@@ -891,10 +905,10 @@ export class GameService {
 
   /**
    * Bên tới lượt đã hết giờ → chốt TIMEOUT (bên đó thua). Trả true nếu ván vừa được chốt ở đây
-   * hoặc đã bị request khác chốt trước (ván không còn ACTIVE).
+   * hoặc trạng thái đã thay đổi nên phải đọc lại ván.
    */
-  private async finishIfFlagged(match: MatchRow): Promise<boolean> {
-    const running = this.runningClock(match, new Date());
+  private async finishIfFlagged(match: MatchRow, now = new Date()): Promise<boolean> {
+    const running = this.runningClock(match, now);
     if (!running || running.leftMs > 0) return false;
     try {
       await this.prisma.$transaction((tx) =>
@@ -902,6 +916,7 @@ export class GameService {
       );
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
+      return true; // Lượt đã đổi, không xóa kết nối của trạng thái mới.
     }
     this.presence.clear(match.id.toString());
     return true;
