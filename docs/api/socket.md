@@ -59,7 +59,8 @@ type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: string; messag
 ```
 
 - Chỉ người chơi trong ván, ván `ACTIVE`, và đối thủ đang mất kết nối (trong thời gian grace period).
-- Thành công: ván chuyển sang `ADJOURNED`, `turnStartedAt = null`, đồng hồ đứng, server phát `game:update`.
+- Nếu đã hết giờ, server phát `game:end` với lý do `TIMEOUT`.
+- Nếu còn giờ, ván chuyển sang `ADJOURNED`, `turnStartedAt = null`, đồng hồ đứng, server phát `game:update`.
 - Lỗi: `GAME_NOT_PLAYER`, `GAME_NOT_ACTIVE`, `OPPONENT_CONNECTED`, `GAME_NOT_JOINED`, `VALIDATION_ERROR`.
 
 ### `game:resign` (XQA-91)
@@ -177,11 +178,11 @@ Người đó `game:join` lại trong hạn. Ack `game:join` trả GameState đ�
 ### Hết hạn
 
 - Người mất kết nối thua: `result` = đối thủ thắng, `endReason = "DISCONNECT"`; server phát `game:update` + `game:end`.
-- **BR-RECON-01 (đề xuất, chờ PM duyệt):** lúc hết hạn mà đối thủ cũng đang mất kết nối → ván `ABORTED`, `result = null`, `endReason = "DISCONNECT"`. Ván `ABORTED` không vào lịch sử (`/me/matches` chỉ lấy `FINISHED`).
+- Nếu cả hai mất kết nối trong hạn, server tự hoãn ván. Nếu đồng hồ của bên tới lượt đã hết, server chốt `TIMEOUT` trước khi hoãn.
 - Ván kết thúc bằng cách khác trong lúc chờ (đối thủ xin thua, …) → hết hạn không làm gì.
 
 Quy tắc khác:
-- Mở nhiều tab: chỉ tính mất kết nối khi **tất cả** tab của người đó đã đóng.
+- Mở nhiều tab: chỉ tính mất kết nối khi **tất cả** tab của người đó đã đóng. Khi ván đang hoãn, đóng tab không bật đồng hồ chờ.
 - Ván đã `FINISHED`/`ABORTED`: rời đi không giữ ván.
 
 **Giới hạn:** trạng thái chờ nằm trong RAM của một tiến trình server (`PresenceService`). Server khởi động lại thì mất đồng hồ chờ, ván vẫn `ACTIVE` và người chơi vào lại chơi tiếp được. Chạy nhiều instance cần Redis adapter + lưu presence vào Redis (ngoài phạm vi đồ án).

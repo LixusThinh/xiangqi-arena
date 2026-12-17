@@ -100,6 +100,7 @@ export interface GameStateView {
   serverTime: string;
   startedAt: Date | null;
   endedAt: Date | null;
+  resumeBlocked?: boolean;
   adjournedAt?: Date | null;
 }
 

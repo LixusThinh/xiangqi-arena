@@ -145,8 +145,8 @@ describe('MatchView: Hoãn ván và trạng thái ADJOURNED', () => {
     });
   });
 
-  it('ván ở trạng thái ADJOURNED: hiện thông báo hoãn, khóa đi quân, vẫn xin thua được', async () => {
-    const game = initialGame('ADJOURNED');
+  it.each([false, true])('ván hoãn khóa đi quân, vẫn xin thua được (resumeBlocked=%s)', async (resumeBlocked) => {
+    const game = { ...initialGame('ADJOURNED'), resumeBlocked };
 
     const mockResign = jest.fn().mockResolvedValue({
       ...game,
@@ -179,7 +179,9 @@ describe('MatchView: Hoãn ván và trạng thái ADJOURNED', () => {
     render(<MatchView code={CODE} connect={() => mockConn} />);
 
     // Banner hoãn ván
-    expect(await screen.findByText('Ván đang hoãn – chờ đối thủ vào để đánh tiếp')).toBeInTheDocument();
+    expect(await screen.findByTestId('adjourned-banner')).toHaveTextContent(
+      resumeBlocked ? 'đang ở phòng khác' : 'Ván đang hoãn – chờ đối thủ vào để đánh tiếp',
+    );
     // Không được ghi "đã kết thúc" cho ván hoãn (người chơi sẽ tưởng mất ván)
     expect(screen.getByRole('status')).toHaveTextContent('Ván đang hoãn');
     expect(screen.queryByText('Ván đấu đã kết thúc')).not.toBeInTheDocument();

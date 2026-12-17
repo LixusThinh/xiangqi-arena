@@ -342,7 +342,9 @@ export default function MatchView({
                   aria-live="polite"
                   className="fixed inset-x-3 top-3 z-40 rounded-2xl lg:static border border-amber-400/50 bg-amber-950/95 px-4 py-3 text-sm text-amber-100 shadow-lg"
                 >
-                  Ván đang hoãn – chờ đối thủ vào để đánh tiếp
+                  {game.resumeBlocked
+                    ? 'Ván đang hoãn vì có người đang ở phòng khác. Khi cả hai đã rời phòng khác, hãy tải lại trang để chơi tiếp.'
+                    : 'Ván đang hoãn – chờ đối thủ vào để đánh tiếp'}
                 </p>
               )}
 

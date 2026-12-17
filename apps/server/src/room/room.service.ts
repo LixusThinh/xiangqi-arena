@@ -7,9 +7,10 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { HostColorPref, MatchStatus, Prisma, RoomStatus, RoomVisibility } from '@prisma/client';
+import { HostColorPref, Prisma, RoomStatus, RoomVisibility } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { findActiveMembership, roomTransaction } from './room-occupancy';
 import { CreateRoomDto } from './room.dto';
 import {
   DEFAULT_RULE_PROFILE_CODE,
@@ -27,7 +28,6 @@ const ROOM_CODE_LENGTH = 8;
 const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{8}$/;
 const MAX_CODE_ATTEMPTS = 5;
 const LOBBY_LIMIT = 50;
-const ACTIVE_STATUSES: RoomStatus[] = [RoomStatus.WAITING, RoomStatus.PLAYING];
 
 const playerSelect = {
   id: true,
@@ -94,14 +94,13 @@ export class RoomService {
 
   /** Phòng WAITING/PLAYING mà người dùng đang ở (để FE đưa người chơi quay lại phòng sau khi reload). */
   async getCurrent(userId: string): Promise<RoomDetailResponse | null> {
-    const membership = await this.findActiveMembership(BigInt(userId));
+    const membership = await findActiveMembership(this.prisma, [BigInt(userId)]);
     if (!membership) return null;
     return this.getByCode(membership.room.roomCode);
   }
 
   async create(userId: string, dto: CreateRoomDto): Promise<RoomDetailResponse> {
     const hostId = BigInt(userId);
-    await this.ensureNotInActiveRoom(hostId);
 
     const profileCode = dto.ruleProfileCode ?? DEFAULT_RULE_PROFILE_CODE;
     const profile = await this.prisma.ruleProfile.findUnique({
@@ -128,7 +127,8 @@ export class RoomService {
     for (let attempt = 1; ; attempt++) {
       const roomCode = this.generateCode();
       try {
-        await this.prisma.$transaction(async (tx) => {
+        await roomTransaction(this.prisma, async (tx) => {
+          await this.ensureNotInActiveRoom(tx, hostId);
           const room = await tx.room.create({
             data: {
               roomCode,
@@ -181,11 +181,11 @@ export class RoomService {
     if (room.status === RoomStatus.PLAYING || room.members.length >= ROOM_CAPACITY) {
       throw this.roomFull();
     }
-    await this.ensureNotInActiveRoom(uid);
 
     const { redPlayerId, blackPlayerId } = this.assignColors(room.hostColorPref, room.hostId, uid);
     const clockMs = BigInt(room.ruleProfile.baseTimeSec) * 1000n;
-    await this.prisma.$transaction(async (tx) => {
+    await roomTransaction(this.prisma, async (tx) => {
+      await this.ensureNotInActiveRoom(tx, uid);
       // Chuyển WAITING → PLAYING có điều kiện: 2 người bấm vào cùng lúc thì chỉ 1 người thắng,
       // người còn lại nhận ROOM_FULL (PostgreSQL khóa dòng khi UPDATE).
       const claimed = await tx.room.updateMany({
@@ -240,33 +240,14 @@ export class RoomService {
     });
   }
 
-  private async ensureNotInActiveRoom(userId: bigint): Promise<void> {
-    const membership = await this.findActiveMembership(userId);
+  private async ensureNotInActiveRoom(tx: Prisma.TransactionClient, userId: bigint): Promise<void> {
+    const membership = await findActiveMembership(tx, [userId]);
     if (membership) {
       throw this.conflict(
         'ROOM_USER_BUSY',
         `You are already in room ${membership.room.roomCode}; leave it first`,
       );
     }
-  }
-
-  private findActiveMembership(userId: bigint) {
-    return this.prisma.roomMember.findFirst({
-      where: {
-        userId,
-        room: {
-          status: { in: ACTIVE_STATUSES },
-          NOT: {
-            matches: {
-              some: {
-                status: MatchStatus.ADJOURNED,
-              },
-            },
-          },
-        },
-      },
-      select: { room: { select: { roomCode: true } } },
-    });
   }
 
   private assignColors(

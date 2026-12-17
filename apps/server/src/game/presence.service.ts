@@ -34,18 +34,27 @@ export class PresenceService implements OnModuleDestroy {
     return true;
   }
 
-  /**
-   * Một socket của user rời ván. Nếu đó là socket cuối cùng thì bắt đầu đếm ngược `graceMs`;
-   * hết giờ mà chưa vào lại thì gọi `onExpire`. Trả về thông tin chờ, hoặc null nếu user còn socket khác.
-   */
-  disconnect(
+  /** Bỏ đúng một tab trước khi đọc DB. Chỉ tab cuối mới cần xét thời gian chờ. */
+  removeSocket(matchId: string, userId: string): boolean {
+    const players = this.matches.get(matchId);
+    const entry = players?.get(userId);
+    if (!players || !entry || entry.sockets === 0) return false;
+    entry.sockets--;
+    if (entry.sockets > 0) return false;
+    players.delete(userId);
+    if (players.size === 0) this.matches.delete(matchId);
+    return true;
+  }
+
+  /** Chỉ ván ACTIVE mới giữ người chơi mất kết nối trong thời gian chờ. */
+  startGrace(
     matchId: string,
     userId: string,
     graceMs: number,
     onExpire: () => void,
   ): DisconnectInfo | null {
     const entry = this.entry(matchId, userId);
-    entry.sockets = Math.max(0, entry.sockets - 1);
+    // Người chơi có thể đã vào lại trong lúc gateway đọc trạng thái ván.
     if (entry.sockets > 0 || entry.disconnect) return null;
     const deadline = new Date(Date.now() + graceMs);
     const timer = setTimeout(() => {
@@ -91,12 +100,12 @@ export class PresenceService implements OnModuleDestroy {
   clearTimers(matchId: string): void {
     const players = this.matches.get(matchId);
     if (!players) return;
-    for (const entry of players.values()) {
-      if (entry.disconnect) {
-        clearTimeout(entry.disconnect.timer);
-        entry.disconnect = null;
-      }
+    for (const [userId, entry] of players) {
+      if (entry.disconnect) clearTimeout(entry.disconnect.timer);
+      entry.disconnect = null;
+      if (!entry.sockets) players.delete(userId);
     }
+    if (!players.size) this.matches.delete(matchId);
   }
 
   hasBothPlayersConnected(matchId: string, redPlayerId: string, blackPlayerId: string): boolean {

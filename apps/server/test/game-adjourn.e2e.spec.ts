@@ -100,6 +100,108 @@ describe('Hoãn ván online và chơi tiếp (e2e)', () => {
     await t.close();
   });
 
+  async function redOnly(): Promise<Socket> {
+    const r = await joinedPlayer(red);
+    const b = await joinedPlayer(black);
+    const notice = next(r, 'player:disconnected');
+    b.disconnect();
+    await notice;
+    return r;
+  }
+
+  async function adjournWithRedOnline(): Promise<Socket> {
+    const r = await redOnly();
+    const ack = await emit(r, 'game:adjourn', { matchId });
+    expect(ack.data?.status).toBe('ADJOURNED');
+    return r;
+  }
+
+  it('đóng một tab Đỏ khi hoãn vẫn cho phép tab còn lại chơi tiếp cùng Đen', async () => {
+    const r = await adjournWithRedOnline();
+    const second = await joinedPlayer(red);
+    second.disconnect();
+    await sleep(100);
+
+    const update = next<StateBody>(r, 'game:update');
+    await joinedPlayer(black);
+    expect(await update).toMatchObject({ status: 'ACTIVE', yourColor: 'RED' });
+    expect(matchRow().status).toBe('ACTIVE');
+  });
+
+  it('đóng tab Đỏ cuối cùng khi hoãn thì Đen vào một mình chưa chạy đồng hồ', async () => {
+    const r = await adjournWithRedOnline();
+    r.disconnect();
+    await sleep(100);
+    await joinedPlayer(black);
+    expect(matchRow()).toMatchObject({ status: 'ADJOURNED', turnStartedAt: null });
+    await joinedPlayer(red);
+    expect(matchRow().status).toBe('ACTIVE');
+  });
+
+  it('hết giờ trước yêu cầu hoãn thì xử TIMEOUT và phát game:end', async () => {
+    const r = await redOnly();
+    matchRow().redTimeLeftMs = 50n;
+    matchRow().turnStartedAt = new Date(Date.now() - 200);
+    const ended = jest.fn();
+    r.on('game:end', ended);
+    const ack = await emit(r, 'game:adjourn', { matchId });
+    expect(ack.data).toMatchObject({
+      status: 'FINISHED', result: 'BLACK_WIN', endReason: 'TIMEOUT', redTimeLeftMs: 0,
+    });
+    expect(ended).toHaveBeenCalledWith(expect.objectContaining({ matchId, endReason: 'TIMEOUT' }));
+    expect(t.prisma.rows('ratingHistory')).toHaveLength(2);
+  });
+
+  it('tự hoãn khi cả hai mất mạng cũng ưu tiên TIMEOUT nếu Đen hết giờ', async () => {
+    const r = await redOnly();
+    const moved = await emit(r, 'game:move', { matchId, from: 'h7', to: 'e7', expectedPly: 0 });
+    expect(moved.ok).toBe(true);
+    matchRow().blackTimeLeftMs = 50n;
+    matchRow().turnStartedAt = new Date(Date.now() - 200);
+    r.disconnect();
+    for (let i = 0; i < 50 && matchRow().status === 'ACTIVE'; i++) await sleep(20);
+    expect(matchRow()).toMatchObject({
+      status: 'FINISHED', result: 'RED_WIN', endReason: 'TIMEOUT', blackTimeLeftMs: 0n,
+    });
+  });
+
+  it('R-06: Đỏ giữ tab cũ nhưng đang chơi ván khác, Đen vào lại không làm chạy hai đồng hồ', async () => {
+    await adjournWithRedOnline();
+    const room = await request(t.server).post('/rooms').set(auth(red)).send({}).expect(201);
+    const joined = await request(t.server).post(`/rooms/${room.body.code}/join`).set(auth(other)).expect(200);
+    const second = await request(t.server).get(`/matches/${joined.body.matchId}`).set(auth(red)).expect(200);
+    expect(second.body.status).toBe('ACTIVE');
+
+    const b = connect(black);
+    await connected(b);
+    const blocked = await emit(b, 'game:join', { matchId });
+    expect(matchRow()).toMatchObject({ status: 'ADJOURNED', turnStartedAt: null });
+    expect(blocked.data).toMatchObject({ status: 'ADJOURNED', resumeBlocked: true });
+    expect(t.prisma.rows('match').filter((m) => m.status === 'ACTIVE')).toHaveLength(1);
+
+    await request(t.server).post(`/matches/${joined.body.matchId}/resign`).set(auth(red)).expect(200);
+    const resumed = await emit(b, 'game:join', { matchId });
+    expect(resumed.data).toMatchObject({ matchId, status: 'ACTIVE', clockRunning: 'RED' });
+  });
+
+  it('R-06: Đen có phòng WAITING khi vào lại, chỉ chơi tiếp sau khi rời phòng chờ', async () => {
+    const r = await adjournWithRedOnline();
+    const room = await request(t.server).post('/rooms').set(auth(black)).send({}).expect(201);
+    const b = connect(black);
+    await connected(b);
+    const blocked = await emit(b, 'game:join', { matchId });
+    expect(matchRow()).toMatchObject({ status: 'ADJOURNED', turnStartedAt: null });
+    expect(blocked.data).toMatchObject({ status: 'ADJOURNED', resumeBlocked: true });
+    const current = await request(t.server).get('/rooms/current').set(auth(black)).expect(200);
+    expect(current.body.room).toMatchObject({ code: room.body.code, status: 'WAITING' });
+
+    await request(t.server).post(`/rooms/${room.body.code}/leave`).set(auth(black)).expect(204);
+    const update = next<StateBody>(r, 'game:update');
+    const resumed = await emit(b, 'game:join', { matchId });
+    expect(resumed.data).toMatchObject({ matchId, status: 'ACTIVE', clockRunning: 'RED' });
+    expect((await update).status).toBe('ACTIVE');
+  });
+
   it('hoãn hợp lệ: Đen rớt mạng → Đỏ gửi game:adjourn → thành công, status=ADJOURNED, đồng hồ đứng', async () => {
     const r = await joinedPlayer(red);
     const b = await joinedPlayer(black);
