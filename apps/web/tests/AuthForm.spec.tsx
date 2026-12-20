@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AuthForm from '../components/auth/AuthForm';
 import {
   ACCESS_TOKEN_KEY,
@@ -117,11 +117,9 @@ describe('AuthForm', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('registers with the backend, verifies /me, and navigates to the lobby', async () => {
+  it('registers with the backend, uses the returned user, and navigates to the lobby', async () => {
     const fetchMock = global.fetch as jest.Mock;
-    fetchMock
-      .mockResolvedValueOnce(mockResponse(session, 201))
-      .mockResolvedValueOnce(mockResponse(user));
+    fetchMock.mockResolvedValueOnce(mockResponse(session, 201));
     render(<AuthForm mode="register" />);
     fireEvent.change(screen.getByLabelText('Tên hiển thị'), {
       target: { value: 'Player One' },
@@ -138,17 +136,16 @@ describe('AuthForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/lobby'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe(
       'http://localhost:3000/auth/register',
     );
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBe(session.accessToken);
   });
 
-  it('stores the token, verifies /me, and navigates to the lobby after login', async () => {
+  it('stores the token, uses the returned user, and navigates to the lobby after login', async () => {
     const fetchMock = global.fetch as jest.Mock;
-    fetchMock
-      .mockResolvedValueOnce(mockResponse(session))
-      .mockResolvedValueOnce(mockResponse(user));
+    fetchMock.mockResolvedValueOnce(mockResponse(session));
     render(<AuthForm mode="login" />);
     fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'player1' },
@@ -169,21 +166,14 @@ describe('AuthForm', () => {
     expect(Number(localStorage.getItem(REFRESH_EXPIRES_AT_KEY))).toBeGreaterThan(
       Date.now() + 604000 * 1000,
     );
-    const [, meRequest] = fetchMock.mock.calls[1];
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      'http://localhost:3000/auth/me',
-    );
-    expect(new Headers(meRequest?.headers).get('Authorization')).toBe(
-      `Bearer ${session.accessToken}`,
-    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:3000/auth/login');
   });
 
   it('XQA-67: returns to the page in ?next= after login (route guard redirect)', async () => {
     window.history.replaceState(null, '', '/login?next=%2Froom%2FK7MPQ2XA');
     const fetchMock = global.fetch as jest.Mock;
-    fetchMock
-      .mockResolvedValueOnce(mockResponse(session))
-      .mockResolvedValueOnce(mockResponse(user));
+    fetchMock.mockResolvedValueOnce(mockResponse(session));
     render(<AuthForm mode="login" />);
     fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'player1' },
@@ -200,9 +190,7 @@ describe('AuthForm', () => {
   it('XQA-67: ignores an external ?next= (open redirect)', async () => {
     window.history.replaceState(null, '', '/login?next=%2F%2Fevil.example.com');
     const fetchMock = global.fetch as jest.Mock;
-    fetchMock
-      .mockResolvedValueOnce(mockResponse(session))
-      .mockResolvedValueOnce(mockResponse(user));
+    fetchMock.mockResolvedValueOnce(mockResponse(session));
     render(<AuthForm mode="login" />);
     fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'player1' },
@@ -216,12 +204,8 @@ describe('AuthForm', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('does not keep a token when /me rejects it', async () => {
-    (global.fetch as jest.Mock)
-      .mockResolvedValueOnce(mockResponse(session))
-      .mockResolvedValueOnce(
-        mockResponse({ statusCode: 401, code: 'AUTH_TOKEN_INVALID', message: 'x' }, 401),
-      );
+  it('rejects an incomplete login response', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(mockResponse({ ...session, user: null }));
     render(<AuthForm mode="login" />);
     fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
       target: { value: 'player1' },
@@ -232,10 +216,30 @@ describe('AuthForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Phiên đăng nhập không hợp lệ',
+      'Phản hồi đăng nhập không hợp lệ',
     );
     expect(mockPush).not.toHaveBeenCalled();
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+  });
+
+  it('shows a startup hint only while a slow request is pending', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (r: Response) => void;
+      (global.fetch as jest.Mock).mockReturnValue(new Promise<Response>((resolve) => { finish = resolve; }));
+      render(<AuthForm mode="login" />);
+      fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'player1' } });
+      fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'correctpass' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+      expect(screen.queryByRole('status')).toBeNull();
+      act(() => { jest.advanceTimersByTime(3000); });
+      expect(screen.getByRole('status')).toHaveTextContent('khởi động');
+      await act(async () => { finish(mockResponse(session)); });
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(mockPush).toHaveBeenCalledWith('/lobby');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('shows a Vietnamese message when the backend is unreachable', async () => {

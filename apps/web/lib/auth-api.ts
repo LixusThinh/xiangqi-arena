@@ -67,6 +67,15 @@ export class AuthApiError extends Error {
   }
 }
 
+/** Khởi động Render song song với việc hiển thị trang, không phụ thuộc kết quả. */
+export async function warmUpApi(): Promise<void> {
+  try {
+    await fetch(getApiBaseUrl() + '/health', { cache: 'no-store' });
+  } catch {
+    // Lỗi mạng sẽ được xử lý khi người dùng thực sự gửi yêu cầu.
+  }
+}
+
 function getApiBaseUrl(): string {
   const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!baseUrl) {
@@ -235,7 +244,7 @@ export function clearSession(): void {
   if (hadSession) notifySessionChanged();
 }
 
-function isAuthUser(value: unknown): value is AuthUser {
+export function isAuthUser(value: unknown): value is AuthUser {
   if (typeof value !== 'object' || value === null) return false;
   const user = value as Record<string, unknown>;
   return (

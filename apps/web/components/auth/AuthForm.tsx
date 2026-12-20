@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   AuthApiError,
   AuthSession,
   authApi,
   clearSession,
+  isAuthUser,
   saveSession,
 } from '@/lib/auth-api';
 import {
@@ -41,6 +42,13 @@ export default function AuthForm({ mode }: AuthFormProps) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
   const [apiError, setApiError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!isSubmitting) return;
+    const timer = window.setTimeout(() => setSlow(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [isSubmitting]);
 
   const clearErrors = (field?: keyof AuthFieldErrors) => {
     if (field) {
@@ -78,8 +86,11 @@ export default function AuthForm({ mode }: AuthFormProps) {
       }
 
       try {
-        const user = await authApi.me(session.accessToken);
-        saveSession(session, user);
+        if (!session?.accessToken || !session.refreshToken || !isAuthUser(session.user) ||
+            !(session.expiresIn > 0) || !(session.refreshExpiresIn > 0)) {
+          throw new Error('Phản hồi đăng nhập không hợp lệ. Vui lòng thử lại.');
+        }
+        saveSession(session, session.user);
       } catch (error) {
         clearSession();
         throw error;
@@ -105,6 +116,7 @@ export default function AuthForm({ mode }: AuthFormProps) {
       );
     } finally {
       setIsSubmitting(false);
+      setSlow(false);
     }
   };
 
@@ -273,6 +285,12 @@ export default function AuthForm({ mode }: AuthFormProps) {
               {fieldError('password')}
             </div>
 
+            {isSubmitting && slow && (
+              <p role="status" className="text-sm text-amber-200">
+                Máy chủ có thể đang khởi động lại. Lần đầu có thể mất khoảng một phút.
+                Bạn cứ giữ trang này mở, không cần gửi lại.
+              </p>
+            )}
             <button
               type="submit"
               disabled={isSubmitting}

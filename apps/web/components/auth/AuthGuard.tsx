@@ -1,8 +1,8 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { ReactNode, useEffect, useState } from 'react';
-import { getStoredSession, SESSION_CHANGED_EVENT } from '@/lib/auth-api';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { getStoredSession, SESSION_CHANGED_EVENT, warmUpApi } from '@/lib/auth-api';
 import { loginPathFor } from '@/lib/session';
 
 /**
@@ -30,6 +30,13 @@ export default function AuthGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const protectedPath = isProtectedPath(pathname);
   const [allowed, setAllowed] = useState(!protectedPath);
+
+  const warmed = useRef(false);
+  useEffect(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    void warmUpApi();
+  }, []);
 
   useEffect(() => {
     if (!protectedPath) {

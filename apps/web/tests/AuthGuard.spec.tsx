@@ -101,3 +101,21 @@ describe('isProtectedPath', () => {
     expect(isProtectedPath(path)).toBe(expected);
   });
 });
+
+it('warms the API once without blocking the page on a failed health check', async () => {
+  const old = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const fetch = global.fetch;
+  try {
+    process.env.NEXT_PUBLIC_API_BASE_URL = 'https://api.example.com/';
+    global.fetch = jest.fn().mockRejectedValue(new Error('offline'));
+    const view = renderAt('/');
+    view.rerender(<AuthGuard><p>Login</p></AuthGuard>);
+    expect(screen.getByText('Login')).toBeInTheDocument();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledWith('https://api.example.com/health', { cache: 'no-store' });
+  } finally {
+    global.fetch = fetch;
+    if (old === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    else process.env.NEXT_PUBLIC_API_BASE_URL = old;
+  }
+});
