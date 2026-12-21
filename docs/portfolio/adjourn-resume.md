@@ -102,8 +102,7 @@ Lệnh thứ nhất cài workspace (postinstall tự build engine), lệnh thứ
 thiếu nó jest báo thiếu enum. Ba lệnh sau tương ứng 15 ca luồng hoãn/chơi tiếp phía server,
 hành vi giao diện ván hoãn, và danh sách ván hoãn ở Sảnh.
 
-(đã chạy thật trên Windows, Node v24.22.1, pnpm 9.15.0 qua corepack ngày 21-12-2026:
-server 15/15 pass, web 4/4 pass)
+
 
 ([game-adjourn.e2e.spec.ts](../../apps/server/test/game-adjourn.e2e.spec.ts) ·
 [MatchView.adjourn.spec.tsx](../../apps/web/tests/MatchView.adjourn.spec.tsx) ·

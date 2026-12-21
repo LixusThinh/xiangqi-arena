@@ -16,12 +16,7 @@ Demo công khai: **<https://xiangqi-arena-web.vercel.app>** — chưa cần tài
 |---|---|
 | ![Trang chủ Xiangqi Arena](docs/portfolio/assets/trang-chu.jpg) | ![Bàn cờ chế độ Chơi thử](docs/portfolio/assets/ban-ghi-practice.jpg) |
 
-> **Minh bạch kiểm chứng** (21-12-2026): bản demo trả về HTTP 200; hai chế độ không cần đăng nhập
-> ở trên đã mở thật và đi quân đúng luật trên trình duyệt — screenshot chụp trực tiếp từ bản deploy,
-> dữ liệu trên màn "Chơi thử" là demo cục bộ. **Ván online có đối thủ thật chưa được kiểm chứng
-> end-to-end trên production** trong lượt rà soát này (không tạo tài khoản mới); luồng chơi online —
-> đặc biệt hoãn ván/chơi tiếp — được chứng minh bằng test chạy được trong repo, xem
-> [docs/portfolio/adjourn-resume.md](docs/portfolio/adjourn-resume.md).
+Ảnh trên được chụp ở chế độ khách. Để xem cách máy chủ xử lý khi một người đang bận ở phòng khác, đọc [luồng hoãn và tiếp tục ván](docs/portfolio/adjourn-resume.md). Chưa kiểm thử trọn vẹn một ván online giữa hai tài khoản trên bản triển khai công khai trong đợt này.
 
 ## Cấu trúc
 
@@ -74,10 +69,8 @@ pnpm lint
 
 Quy trình làm việc: xem [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Đọc sâu (portfolio / phỏng vấn)
+## Tài liệu kỹ thuật
 
-- [docs/portfolio/](docs/portfolio/) — mục lục bằng chứng kỹ thuật cho người đánh giá bên ngoài.
-- [Hoãn ván online & chơi tiếp](docs/portfolio/adjourn-resume.md) — sơ đồ luồng theo source,
-  ba race condition đã đóng, lệnh test đã chạy thật (server 15/15, web 4/4, không cần Docker).
-- [Đóng góp cá nhân — Trần Gia Thịnh](docs/portfolio/contributions.md) — 3 vấn đề cụ thể kèm
-  full commit URL; phân biệt rõ vai trò nhóm (bảng owner ở trên) với patch cá nhân.
+- [Hoãn và tiếp tục ván](docs/portfolio/adjourn-resume.md) — cách xử lý đồng hồ, nhiều tab và người chơi đang ở phòng khác.
+- [Đóng góp của Trần Gia Thịnh](docs/portfolio/contributions.md) — ba thay đổi kèm mã nguồn và kiểm thử.
+- [Mục lục kỹ thuật](docs/portfolio/) — tài liệu giao thức và các quyết định thiết kế.
